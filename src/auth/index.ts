@@ -65,13 +65,28 @@ export const authHandler = {
         const nonce=getCookie(req),saved=await state(env,nonce),code=url.searchParams.get("code");
         if(!nonce || !saved || saved.phase!=="github" || url.searchParams.get("state")!==nonce || !code)return plain("Authorization expired or invalid.",400);
         await env.OAUTH_KV.delete("flow:"+nonce);
-        stage="github-token";
-        const token=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{Accept:"application/json","Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,code,redirect_uri:url.origin+"/callback"}),redirect:"error",signal:AbortSignal.timeout(15000)});
+        stage="github-token-fetch";
+        const token=await fetch("https://github.com/login/oauth/access_token",{
+          method:"POST",
+          headers:{Accept:"application/json","Content-Type":"application/x-www-form-urlencoded","User-Agent":"garmin-connect-mcp"},
+          body:new URLSearchParams({client_id:env.GITHUB_CLIENT_ID.trim(),client_secret:env.GITHUB_CLIENT_SECRET.trim(),code,redirect_uri:url.origin+"/callback"}).toString(),
+          redirect:"manual",signal:AbortSignal.timeout(30000)
+        });
         if(!token.ok)return plain("GitHub token exchange failed (HTTP "+token.status+"). Restart the connection.",403);
-        const json=await token.json() as {access_token?:string};
-        if(!json.access_token)return plain("GitHub rejected the token exchange. Check the OAuth app credentials and restart the connection.",403);
+        stage="github-token-response";
+        const body=(await token.text()).trim();
+        let tokenData:{access_token?:string;error?:string};
+        try{tokenData=JSON.parse(body);}catch{
+          const params=new URLSearchParams(body);
+          tokenData={access_token:params.get("access_token")??undefined,error:params.get("error")??undefined};
+        }
+        if(!tokenData || typeof tokenData.access_token!=="string" || !tokenData.access_token || /\s/.test(tokenData.access_token)){
+          const recognized=["incorrect_client_credentials","bad_verification_code","redirect_uri_mismatch","unverified_user_email"];
+          const reason=tokenData?.error && recognized.includes(tokenData.error) ? " ("+tokenData.error+")" : "";
+          return plain("GitHub rejected the token exchange"+reason+". Restart the connection.",403);
+        }
         stage="github-profile";
-        const profile=await fetch("https://api.github.com/user",{headers:{Authorization:"Bearer "+json.access_token,Accept:"application/vnd.github+json","User-Agent":"garmin-connect-mcp"},redirect:"error",signal:AbortSignal.timeout(15000)});
+        const profile=await fetch("https://api.github.com/user",{headers:{Authorization:"Bearer "+tokenData.access_token,Accept:"application/vnd.github+json","User-Agent":"garmin-connect-mcp"},redirect:"manual",signal:AbortSignal.timeout(30000)});
         if(!profile.ok)return plain("GitHub profile lookup failed (HTTP "+profile.status+"). Restart the connection.",403);
         const person=await profile.json() as {id?:number};
         if(!isOwner(person.id,env.GITHUB_OWNER_ID))return plain("This Garmin integration is restricted to its owner.",403);
@@ -80,6 +95,10 @@ export const authHandler = {
         return redirect(redirectTo,"",0);
       }
       return plain("Not found.",404);
-    }catch{return plain("Authorization could not be completed (stage: "+stage+"). Restart the connection.",400);}
+    }catch(error){
+      const names=["TypeError","TimeoutError","AbortError","SyntaxError","NetworkError","NotSupportedError"];
+      const name=error instanceof Error && names.includes(error.name) ? error.name : "Error";
+      return plain("Authorization could not be completed (stage: "+stage+"; "+name+"). Restart the connection.",400);
+    }
   }
 };
