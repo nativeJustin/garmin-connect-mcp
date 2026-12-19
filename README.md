@@ -33,6 +33,10 @@ You can also use `npx wrangler secret put GARMIN_API_KEY` and equivalent command
 7. Redeploy. Verify `GET /health` returns only status, and an anonymous request to `/mcp` returns 401 and OAuth discovery metadata (never a tool result).
 8. In ChatGPT web, open Plugins > Add custom MCP server. Set the HTTPS MCP_RESOURCE URL, OAuth authentication, dynamic registration and authorize using your GitHub account. Install the plugin and test a known day of Garmin data. Custom MCP feature availability depends on your ChatGPT account.
 
+## Separate personal accounts
+
+A second personal deployment can use `wrangler.secondary.jsonc` on the same source branch. Configure a separate Worker called `garmin-connect-mcp-secondary`, with its build deploy command set to `npx wrangler deploy --config wrangler.secondary.jsonc`. Use a dedicated OAuth application and KV namespace for that Worker, even if the two deployments use the same trusted GitHub identity. Configure its own Garmin Personal API key and canonical MCP resource URL as runtime bindings. Never reuse the first account's Garmin key, OAuth grant storage, or GitHub client secret. Each personal account must consent before connecting its data to a shared AI account. Give the plugins distinct names so their data cannot be confused.
+
 ## Deployment safety
 
 The Worker fails closed when secrets or configuration are missing. GitHub OAuth identity is matched against a numeric owner ID on every MCP request. PKCE is required; consent is session-bound and short-lived. We use Cloudflare's OAuth provider for MCP client registration, token issuance and refresh, and never persist the upstream GitHub token. Garmin access tokens are cached only in the Worker isolate and refreshed on expiry/401. The Worker does not persist health records; common account identifiers and coordinates are filtered from tool responses, but activity names/descriptions may still contain private details. Do not use a shared ChatGPT account or share conversations unless you are comfortable revealing that data.
