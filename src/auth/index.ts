@@ -9,7 +9,7 @@ export interface Env {
   OAUTH_PROVIDER: OAuthHelpers;
 }
 const cookieName="__Host-garmin-consent";
-const headers = {"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"} as const;
+const headers = {"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://github.com; frame-ancestors 'none'"} as const;
 const escape = (v:string)=>v.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
 function cookie(value:string, age=600) {return cookieName+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age="+age;}
 function getCookie(req:Request){return req.headers.get("Cookie")?.split(";").map(v=>v.trim()).find(v=>v.startsWith(cookieName+"="))?.slice(cookieName.length+1);}
@@ -38,10 +38,15 @@ export const authHandler = {
         await env.OAUTH_KV.put("flow:"+nonce,JSON.stringify({phase:"consent",request:parsed}),{expirationTtl:600});
         const clientName=escape(client.clientName || parsed.clientId);
         const redirectHost=escape(new URL(parsed.redirectUri).hostname);
-        return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize Garmin MCP</title><style>body{font:16px system-ui;max-width:520px;margin:60px auto;padding:24px;color:#18202a}button{padding:12px 20px;background:#14293e;color:white;border:0;border-radius:8px;font:inherit}small{color:#555}</style><h1>Garmin Connect MCP</h1><p><strong>${clientName}</strong> requests read-only access to your personal Garmin activity and wellness data.</p><p>Redirect destination: <strong>${redirectHost}</strong></p><p>Access includes sleep, heart rate, workouts and scale measurements. Only continue if you initiated this connection.</p><form method="post" action="/authorize"><input type="hidden" name="nonce" value="${nonce}"><button type="submit">Continue with GitHub</button></form><p><small>Close this page to deny access.</small></p></html>`,{headers:{...headers,"Content-Type":"text/html; charset=utf-8","Set-Cookie":cookie(nonce)}});
+        return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize Garmin MCP</title><style>body{font:16px system-ui;max-width:520px;margin:60px auto;padding:24px;color:#18202a}button{padding:12px 20px;background:#14293e;color:white;border:0;border-radius:8px;font:inherit}small{color:#555}</style><h1>Garmin Connect MCP</h1><p><strong>${clientName}</strong> requests read-only access to your personal Garmin activity and wellness data.</p><p>Redirect destination: <strong>${redirectHost}</strong></p><p>Access includes sleep, heart rate, workouts and scale measurements. Only continue if you initiated this connection.</p><form method="post" action="/authorize"><input type="hidden" name="nonce" value="${nonce}"><button type="submit">Continue with GitHub</button></form><p><small>Close this page to deny access.</small></p></html>`,{headers:{...headers,"Content-Type":"text/html; charset=utf-8","Referrer-Policy":"same-origin","Set-Cookie":cookie(nonce)}});
       }
       if(url.pathname==="/authorize" && req.method==="POST"){
-        if(req.headers.get("Origin")!==url.origin)return plain("Invalid origin.",403);
+        // Browsers may suppress Origin (or send "null") on navigational form POSTs.
+        // In that case the one-time, server-stored nonce must still match both
+        // the host-only HttpOnly cookie and the submitted form value below.
+        const origin=req.headers.get("Origin");
+        if(origin && origin!=="null" && origin!==url.origin)return plain("Invalid origin.",403);
+        if(req.headers.get("Sec-Fetch-Site")==="cross-site")return plain("Invalid origin.",403);
         const form=await req.formData(),nonce=getCookie(req);
         const saved=await state(env,nonce);
         if(!saved || saved.phase!=="consent" || form.get("nonce")!==nonce)return plain("Consent expired or invalid.",400);
