@@ -27,8 +27,10 @@ export const authHandler = {
     const url=new URL(req.url);
     if(url.pathname==="/health" && req.method==="GET") return Response.json({status:"ok"},{headers});
     if(!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET || !/^[1-9][0-9]*$/.test(env.GITHUB_OWNER_ID))return plain("Authorization not configured.",503);
+    let stage="request";
     try{
       if(url.pathname==="/authorize" && req.method==="GET"){
+        stage="client-validation";
         const parsed=await env.OAUTH_PROVIDER.parseAuthRequest(req);
         if(!parsed.codeChallenge || parsed.codeChallengeMethod!=="S256")return plain("PKCE S256 required.",400);
         if(parsed.scope.some(s=>s!=="garmin:read" && s!=="offline_access"))return plain("Unsupported scope.",400);
@@ -47,6 +49,7 @@ export const authHandler = {
         const origin=req.headers.get("Origin");
         if(origin && origin!=="null" && origin!==url.origin)return plain("Invalid origin.",403);
         if(req.headers.get("Sec-Fetch-Site")==="cross-site")return plain("Invalid origin.",403);
+        stage="consent";
         const form=await req.formData(),nonce=getCookie(req);
         const saved=await state(env,nonce);
         if(!saved || saved.phase!=="consent" || form.get("nonce")!==nonce)return plain("Consent expired or invalid.",400);
@@ -58,21 +61,25 @@ export const authHandler = {
         return redirect(github.href,next);
       }
       if(url.pathname==="/callback" && req.method==="GET"){
+        stage="callback-state";
         const nonce=getCookie(req),saved=await state(env,nonce),code=url.searchParams.get("code");
         if(!nonce || !saved || saved.phase!=="github" || url.searchParams.get("state")!==nonce || !code)return plain("Authorization expired or invalid.",400);
         await env.OAUTH_KV.delete("flow:"+nonce);
+        stage="github-token";
         const token=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{Accept:"application/json","Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,code,redirect_uri:url.origin+"/callback"}),redirect:"error",signal:AbortSignal.timeout(15000)});
-        if(!token.ok)return plain("GitHub authentication failed.",403);
+        if(!token.ok)return plain("GitHub token exchange failed (HTTP "+token.status+"). Restart the connection.",403);
         const json=await token.json() as {access_token?:string};
-        if(!json.access_token)return plain("GitHub authentication failed.",403);
+        if(!json.access_token)return plain("GitHub rejected the token exchange. Check the OAuth app credentials and restart the connection.",403);
+        stage="github-profile";
         const profile=await fetch("https://api.github.com/user",{headers:{Authorization:"Bearer "+json.access_token,Accept:"application/vnd.github+json","User-Agent":"garmin-connect-mcp"},redirect:"error",signal:AbortSignal.timeout(15000)});
-        if(!profile.ok)return plain("GitHub authentication failed.",403);
+        if(!profile.ok)return plain("GitHub profile lookup failed (HTTP "+profile.status+"). Restart the connection.",403);
         const person=await profile.json() as {id?:number};
         if(!isOwner(person.id,env.GITHUB_OWNER_ID))return plain("This Garmin integration is restricted to its owner.",403);
+        stage="mcp-grant";
         const {redirectTo}=await env.OAUTH_PROVIDER.completeAuthorization({request:saved.request,userId:String(person.id),metadata:{label:"Garmin read-only"},scope:[...new Set(["garmin:read",...saved.request.scope])],props:{ownerId:String(person.id)}});
         return redirect(redirectTo,"",0);
       }
       return plain("Not found.",404);
-    }catch{return plain("Authorization could not be completed. Restart the connection.",400);}
+    }catch{return plain("Authorization could not be completed (stage: "+stage+"). Restart the connection.",400);}
   }
 };
