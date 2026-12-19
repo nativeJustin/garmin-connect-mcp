@@ -13,7 +13,7 @@ describe("Garmin requests",()=>{
     expect(request.mock.calls[0][1]?.headers).toMatchObject({Authorization:"ApiKey fake-private-key"});
     expect(request.mock.calls[1][1]?.headers).toMatchObject({Authorization:"Bearer test-token"});
     expect(String(request.mock.calls[1][0])).toContain("calendarDate=2026-12-19");
-    expect(request.mock.calls[1][1]?.redirect).toBe("error");
+    expect(request.mock.calls[1][1]?.redirect).toBe("manual");
   });
   it("renews once following a 401",async()=>{
     const request=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response("first")).mockResolvedValueOnce(new Response(null,{status:401})).mockResolvedValueOnce(new Response("second")).mockResolvedValueOnce(result({ok:true}));
@@ -31,6 +31,16 @@ describe("Garmin requests",()=>{
     const request=vi.fn<typeof fetch>();
     await expect(new GarminClient("fake",request).get("//evil.example")).rejects.toMatchObject({status:400});
     expect(request).not.toHaveBeenCalled();
+  });
+  it("uses native fetch without binding it to the client instance",async()=>{
+    const original=globalThis.fetch;
+    const tracked=vi.fn(async function(this:unknown,input:RequestInfo|URL){
+      expect(this===undefined || this===globalThis).toBe(true);
+      return String(input).includes("personalapitoken-service")?new Response('"test-token"'):Response.json({steps:100});
+    });
+    vi.stubGlobal("fetch",tracked);
+    try{expect(await new GarminClient("fake").get("/usersummary-service/usersummary/daily")).toEqual({steps:100});}
+    finally{vi.stubGlobal("fetch",original);}
   });
   it("coalesces concurrent token requests",async()=>{
     const request=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response("test")).mockImplementation(async()=>result({ok:true}));
