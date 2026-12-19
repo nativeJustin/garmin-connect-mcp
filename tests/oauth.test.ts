@@ -40,8 +40,8 @@ it("completes dynamic registration, GitHub callback and PKCE token exchange",asy
   const cookie=consent.headers.get("Set-Cookie")!.split(";")[0];
   const nonce=cookie.split("=")[1];
   const start=await request("/authorize",{method:"POST",headers:{Cookie:cookie,Origin:base,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({nonce})});
-  expect(start.status).toBe(302);
-  const github=new URL(start.headers.get("Location")!);
+  expect(start.status).toBe(200);
+  const github=new URL((await start.text()).match(/href="([^"]+)"/)![1].replaceAll("&amp;","&"));
   const secondCookie=start.headers.get("Set-Cookie")!.split(";")[0];
   vi.stubGlobal("fetch",vi.fn(async(input:RequestInfo|URL)=>{
     if(String(input)==="https://github.com/login/oauth/access_token")return Response.json({access_token:"fake-github-access-token"});

@@ -9,7 +9,7 @@ export interface Env {
   OAUTH_PROVIDER: OAuthHelpers;
 }
 const cookieName="__Host-garmin-consent";
-const headers = {"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://github.com; frame-ancestors 'none'"} as const;
+const headers = {"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"} as const;
 const escape = (v:string)=>v.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
 function cookie(value:string, age=600) {return cookieName+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age="+age;}
 function getCookie(req:Request){return req.headers.get("Cookie")?.split(";").map(v=>v.trim()).find(v=>v.startsWith(cookieName+"="))?.slice(cookieName.length+1);}
@@ -58,7 +58,12 @@ export const authHandler = {
         await env.OAUTH_KV.put("flow:"+next,JSON.stringify({phase:"github",request:saved.request}),{expirationTtl:600});
         const github=new URL("https://github.com/login/oauth/authorize");
         github.search=new URLSearchParams({client_id:env.GITHUB_CLIENT_ID,redirect_uri:url.origin+"/callback",scope:"read:user",state:next}).toString();
-        return redirect(github.href,next);
+        // End the form submission before navigating to GitHub. Browsers can
+        // block cross-origin redirect chains under the consent page's CSP.
+        // The continuation link has a fixed GitHub origin; state remains in
+        // the HttpOnly cookie and KV, not in an externally supplied URL.
+        const target=escape(github.href);
+        return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continue to GitHub</title><meta http-equiv="refresh" content="0;url=${target}"><h1>Continue to GitHub</h1><p><a href="${target}" rel="noreferrer">Open GitHub authorization</a> if you are not redirected automatically.</p></html>`,{headers:{...headers,"Content-Type":"text/html; charset=utf-8","Set-Cookie":cookie(next)}});
       }
       if(url.pathname==="/callback" && req.method==="GET"){
         stage="callback-state";

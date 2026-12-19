@@ -26,8 +26,8 @@ describe("consent navigation",()=>{
   for(const origin of [base,"null",undefined])it("accepts valid nonce with origin "+origin,async()=>{
     const {post}=setup();
     const response=await post(origin);
-    expect(response.status).toBe(302);
-    expect(new URL(response.headers.get("Location")!).origin).toBe("https://github.com");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('href="https://github.com/login/oauth/authorize?');
     expect((await post(origin)).status).toBe(400);
   });
   it("blocks foreign origin and cross-site navigation",async()=>{
